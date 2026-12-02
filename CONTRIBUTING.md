@@ -31,4 +31,4 @@ REDIS_URL=redis://localhost:6379 npm run test:integration
 
 - Write the failing test first.
 - Every user-facing change needs a changeset: run `npx changeset` and describe the change for users.
-- Merging to `master` opens a "Version Packages" pull request; merging that one publishes to npm.
+- Merging to `master` releases automatically. Once CI passes (lint, types, tests, Redis), the `release` job runs. It applies pending changesets to bump the version and CHANGELOG, commits that to `master`, publishes to npm with provenance, and pushes the tag. A merge without changesets publishes nothing.

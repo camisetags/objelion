@@ -51,3 +51,53 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:integration
+
+  # Publishes straight from master once every check above has passed.
+  release:
+    name: Release to npm
+    needs: [check, redis]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+
+      - name: Look for pending changesets
+        id: changesets
+        run: |
+          if find .changeset -name '*.md' ! -name 'README.md' | grep -q .; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump version and changelog
+        if: steps.changesets.outputs.pending == 'true'
+        run: |
+          npx changeset version
+          npm install --package-lock-only --ignore-scripts
+          VERSION=$(node -p "require('./package.json').version")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: release v${VERSION} [skip ci]"
+          git push origin HEAD:master
+
+      - name: Publish to npm with provenance
+        if: steps.changesets.outputs.pending == 'true'
+        run: npm run release
+
+      - name: Push release tag
+        if: steps.changesets.outputs.pending == 'true'
+        run: git push origin --tags
