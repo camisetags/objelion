@@ -53,10 +53,14 @@ export type SelectedMethods<T, M> = M extends { only: readonly (infer K)[] }
     ? Exclude<MethodKeys<T>, K>
     : never
 
+// Async methods are kept as they are, so their generics and overloads survive.
 export type Cached<T, M> = {
-  [K in keyof T]: K extends SelectedMethods<T, M>
-    ? T[K] extends (...args: infer A) => infer R
-      ? (...args: A) => Promise<Awaited<R>>
-      : T[K]
-    : T[K]
+  [K in keyof T]: K extends SelectedMethods<T, M> ? CachedMethod<T[K]> : T[K]
 }
+
+// biome-ignore lint/suspicious/noExplicitAny: matches any async function signature
+type CachedMethod<F> = F extends (...args: any[]) => Promise<any>
+  ? F
+  : F extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<Awaited<R>>
+    : F

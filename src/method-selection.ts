@@ -2,14 +2,20 @@ import type { MethodSelection } from './types.js'
 
 const EXCLUDED_METHOD_NAMES = new Set(['constructor'])
 
+// Reads descriptors instead of values so that getters never run while inspecting the target.
 export function collectMethodNames(target: object): Set<string> {
-  const names = new Set<string>()
+  const methods = new Set<string>()
+  const seen = new Set<string>()
   for (const owner of ownersUpToObjectPrototype(target)) {
     for (const name of Object.getOwnPropertyNames(owner)) {
-      if (isMethodName(target, name)) names.add(name)
+      if (seen.has(name)) continue
+      seen.add(name)
+      if (isMethodDescriptor(name, Reflect.getOwnPropertyDescriptor(owner, name))) {
+        methods.add(name)
+      }
     }
   }
-  return names
+  return methods
 }
 
 export function resolveSelectedMethods<T extends object>(
@@ -30,6 +36,6 @@ function* ownersUpToObjectPrototype(target: object): Generator<object> {
   }
 }
 
-function isMethodName(target: object, name: string): boolean {
-  return !EXCLUDED_METHOD_NAMES.has(name) && typeof Reflect.get(target, name) === 'function'
+function isMethodDescriptor(name: string, descriptor: PropertyDescriptor | undefined): boolean {
+  return !EXCLUDED_METHOD_NAMES.has(name) && typeof descriptor?.value === 'function'
 }

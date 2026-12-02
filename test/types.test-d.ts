@@ -63,3 +63,23 @@ describe('invalidate', () => {
     invalidate(users, 'findByEmail', [1])
   })
 })
+
+describe('async methods keep their exact signature', () => {
+  class HttpClient {
+    async get<R>(url: string): Promise<R> {
+      return (await fetch(url)).json() as Promise<R>
+    }
+    load(id: number): Promise<User>
+    load(slug: string): Promise<User>
+    async load(idOrSlug: number | string): Promise<User> {
+      return { id: Number(idOrSlug) }
+    }
+  }
+
+  it('keeps generics and overloads', () => {
+    const http = objelion(new HttpClient(), { methods: { only: ['get', 'load'] } })
+    expectTypeOf(http.get<User>('/users/1')).toEqualTypeOf<Promise<User>>()
+    expectTypeOf(http.load(1)).toEqualTypeOf<Promise<User>>()
+    expectTypeOf(http.load('ada')).toEqualTypeOf<Promise<User>>()
+  })
+})

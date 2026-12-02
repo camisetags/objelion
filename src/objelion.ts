@@ -1,11 +1,13 @@
-import { type CachedCall, createCachedCall } from './cached-call.js'
+import { type CacheController, createCacheController } from './cached-call.js'
 import { type ResolvedOptions, resolveOptions } from './options.js'
-import type { AnyFunction, Cached, CacheStore, MethodSelection, Options } from './types.js'
+import type { AnyFunction, Cached, MethodSelection, Options } from './types.js'
 
 export type ProxyContext = {
   buildKey: ResolvedOptions['buildKey']
-  store: CacheStore
+  invalidateKey: CacheController['invalidate']
 }
+
+const UNTOUCHED_PROPERTIES = new Set<PropertyKey>(['constructor'])
 
 type WrapperEntry = {
   original: AnyFunction
@@ -15,7 +17,7 @@ type WrapperEntry = {
 type ProxyState = {
   target: object
   selectedMethods: ReadonlySet<string>
-  cachedCall: CachedCall
+  cache: CacheController
   wrappers: Map<PropertyKey, WrapperEntry>
 }
 
@@ -31,11 +33,15 @@ export function objelion<T extends object, const M extends MethodSelection<T>>(
   const state: ProxyState = {
     target,
     selectedMethods: resolved.selectedMethods,
-    cachedCall: createCachedCall(resolved),
+    cache: createCacheController(resolved),
     wrappers: new Map(),
   }
-  const proxy = new Proxy(target, { get: (_, property) => readProperty(state, property) })
-  proxyContexts.set(proxy, { buildKey: resolved.buildKey, store: resolved.store })
+  const proxy = new Proxy(target, {
+    get: (_, property) => readProperty(state, property),
+    // Setters run against the target, like getters, so they can write #private fields.
+    set: (_, property, value) => Reflect.set(target, property, value, target),
+  })
+  proxyContexts.set(proxy, { buildKey: resolved.buildKey, invalidateKey: state.cache.invalidate })
   return proxy as Cached<T, M>
 }
 
@@ -55,7 +61,7 @@ function assertWrappable(target: object, selectedMethods: ReadonlySet<string>): 
 
 function readProperty(state: ProxyState, property: PropertyKey): unknown {
   const value: unknown = Reflect.get(state.target, property, state.target)
-  if (typeof value !== 'function') return value
+  if (typeof value !== 'function' || UNTOUCHED_PROPERTIES.has(property)) return value
   // Proxy invariants require returning locked properties untouched.
   if (isLockedOwnProperty(state.target, property)) return value
   return wrapperFor(state, property, value as AnyFunction)
@@ -75,12 +81,12 @@ function createWrapper(
   property: PropertyKey,
   original: AnyFunction,
 ): AnyFunction {
-  const invokeOnTarget = (args: unknown[]) => Reflect.apply(original, state.target, args)
-
   if (typeof property === 'string' && state.selectedMethods.has(property)) {
-    return (...args: unknown[]) => state.cachedCall(property, args, () => invokeOnTarget(args))
+    return (...args: unknown[]) =>
+      state.cache.call(property, args, () => Reflect.apply(original, state.target, args))
   }
-  return (...args: unknown[]) => invokeOnTarget(args)
+  // bind keeps the original name and length, which wrappers would hide.
+  return original.bind(state.target)
 }
 
 function isLockedOwnProperty(target: object, property: PropertyKey): boolean {

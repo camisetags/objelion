@@ -10,5 +10,5 @@ export async function invalidate<T extends object, K extends MethodKeys<T>>(
   if (context === undefined) {
     throw new TypeError('invalidate() expects an object returned by objelion()')
   }
-  await context.store.delete(context.buildKey(method, args))
+  await context.invalidateKey(context.buildKey(method, args))
 }

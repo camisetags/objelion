@@ -31,6 +31,42 @@ describe('stableStringify', () => {
     expect(() => stableStringify(value)).toThrow(TypeError)
   })
 
+  it.each([
+    ['a RegExp', [/foo/]],
+    ['an Error', [new Error('a')]],
+    [
+      'a class instance without toJSON',
+      [
+        new (class Point {
+          x = 1
+        })(),
+      ],
+    ],
+  ])('rejects %s, whose state JSON would lose', (_label, value) => {
+    expect(() => stableStringify(value)).toThrow(TypeError)
+  })
+
+  it('accepts class instances with toJSON and null-prototype objects', () => {
+    const withToJson = new (class Money {
+      toJSON() {
+        return { cents: 100 }
+      }
+    })()
+    const bare = Object.assign(Object.create(null), { a: 1 })
+    expect(stableStringify([withToJson, bare])).toBe('[{"cents":100},{"a":1}]')
+  })
+
+  it('gives undefined, null, NaN and infinities distinct keys', () => {
+    const keys = [
+      undefined,
+      null,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ].map((value) => stableStringify([value]))
+    expect(new Set(keys).size).toBe(5)
+  })
+
   it('rejects circular references', () => {
     const circular: Record<string, unknown> = {}
     circular.self = circular

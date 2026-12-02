@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createKeyBuilder } from '../src/cache-key.js'
-import { createCachedCall } from '../src/cached-call.js'
+import { createCacheController } from '../src/cached-call.js'
 import { memoryStore } from '../src/memory-store.js'
 import type { ResolvedOptions } from '../src/options.js'
 import type { CacheStore } from '../src/types.js'
@@ -20,12 +20,13 @@ function setup(overrides: Partial<ResolvedOptions> = {}) {
     selectedMethods: new Set(),
     ...overrides,
   }
-  return { store, onError, cachedCall: createCachedCall(options) }
+  const controller = createCacheController(options)
+  return { store, onError, controller, cachedCall: controller.call }
 }
 
 const flushBackgroundWork = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-describe('createCachedCall', () => {
+describe('createCacheController', () => {
   it('miss invokes the original and stores an envelope', async () => {
     const { store, cachedCall } = setup()
     const setSpy = vi.spyOn(store, 'set')
@@ -182,5 +183,93 @@ describe('createCachedCall', () => {
 
     expect(sum).toHaveBeenCalledTimes(2)
     expect(getSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('invalidation races', () => {
+  it('a call after invalidate does not join the stale in-flight call', async () => {
+    const { controller } = setup()
+    let current = 'old'
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const read = vi.fn(async () => {
+      const snapshot = current
+      await gate
+      return snapshot
+    })
+
+    const first = controller.call('read', [], read)
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    current = 'new'
+    await controller.invalidate('users:read:[]')
+    const second = controller.call('read', [], read)
+    release()
+
+    await expect(first).resolves.toBe('old')
+    await expect(second).resolves.toBe('new')
+    await flushBackgroundWork()
+    await expect(controller.call('read', [], read)).resolves.toBe('new')
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidate right after a call removes the entry even when the store write is slow', async () => {
+    const inner = memoryStore()
+    const slowStore: CacheStore = {
+      get: (key) => inner.get(key),
+      set: (key, value, ttl): Promise<void> =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            inner.set(key, value, ttl)
+            resolve()
+          }, 10),
+        ),
+      delete: (key) => inner.delete(key),
+    }
+    const { controller } = setup({ store: slowStore })
+    const sum = vi.fn(() => 4)
+
+    await controller.call('sum', [2, 2], sum)
+    await controller.invalidate(SUM_KEY)
+    await controller.call('sum', [2, 2], sum)
+
+    expect(sum).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a throwing onError handler', () => {
+  const throwingHandler = () => {
+    throw new Error('logger broke')
+  }
+
+  const failingStores: [string, Pick<CacheStore, 'get' | 'set'>][] = [
+    ['get', { get: () => Promise.reject(new Error('down')), set: () => undefined }],
+    ['set', { get: () => undefined, set: () => Promise.reject(new Error('down')) }],
+  ]
+
+  it.each(failingStores)(
+    'on %s never breaks the call and is reported to console.error',
+    async (_kind, failing) => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const store: CacheStore = { ...failing, delete: () => undefined }
+      const { cachedCall } = setup({ store, onError: throwingHandler })
+
+      await expect(cachedCall('sum', [2, 2], () => 4)).resolves.toBe(4)
+      await flushBackgroundWork()
+
+      expect(consoleError).toHaveBeenCalled()
+      consoleError.mockRestore()
+    },
+  )
+
+  it('on key never makes the cached method throw synchronously', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { cachedCall } = setup({ onError: throwingHandler })
+
+    await expect(cachedCall('map', [() => 1], () => 'ok')).resolves.toBe('ok')
+
+    expect(consoleError).toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 })

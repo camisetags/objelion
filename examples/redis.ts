@@ -1,5 +1,4 @@
-import KeyvRedis from '@keyv/redis'
-import Keyv from 'keyv'
+import { createKeyvNonBlocking } from '@keyv/redis'
 import { invalidate, objelion } from '../src/index.js'
 
 type User = { id: number; name: string }
@@ -16,15 +15,20 @@ const userRepository = {
   },
 }
 
+// Non-blocking: if Redis is down, calls fall through to the repository instead of hanging.
+const redis = createKeyvNonBlocking(process.env.REDIS_URL ?? 'redis://localhost:6379')
+redis.on('error', (error) => console.warn('cache unavailable', error))
+
 const users = objelion(userRepository, {
   methods: { only: ['findById'] },
-  store: new Keyv(new KeyvRedis(process.env.REDIS_URL ?? 'redis://localhost:6379')),
+  store: redis,
   namespace: 'users',
   ttl: 60_000,
-  onError: (error, context) => console.warn('cache unavailable', context, error),
 })
 
 await users.findById(1)
 await users.save({ id: 1, name: 'Ada Lovelace' })
 await invalidate(users, 'findById', [1])
 console.log(await users.findById(1)) // fresh: { id: 1, name: 'Ada Lovelace' }
+
+await redis.disconnect()

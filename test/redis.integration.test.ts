@@ -43,6 +43,20 @@ describe.skipIf(redisUrl === undefined)('Redis via Keyv', () => {
     expect(findById).toHaveBeenCalledTimes(2)
   })
 
+  it('invalidate right after a call wins over the background write', async () => {
+    const findById = vi.fn((id: number) => ({ id }))
+    const users = objelion(
+      { findById },
+      { methods: { only: ['findById'] }, store: createStore(), namespace: 'users' },
+    )
+
+    await users.findById(1)
+    await invalidate(users, 'findById', [1])
+    await users.findById(1)
+
+    expect(findById).toHaveBeenCalledTimes(2)
+  })
+
   it('returns Date results as strings with the default serializer', async () => {
     const store = createStore()
     const createdAt = new Date('2026-01-01T00:00:00.000Z')

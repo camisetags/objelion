@@ -148,4 +148,41 @@ describe('objelion', () => {
     const settings = Object.freeze({ list: () => [] })
     expect(() => objelion(settings, { methods: { only: ['list'] } })).toThrow(TypeError)
   })
+
+  it('leaves constructor untouched and keeps name and length of uncached methods', () => {
+    class Repository {
+      find(id: number): number {
+        return id
+      }
+      save(id: number, name: string): string {
+        return `${id}${name}`
+      }
+    }
+    const repository = objelion(new Repository(), { methods: { only: ['find'] } })
+
+    expect(repository.constructor).toBe(Repository)
+    expect(repository.save.length).toBe(2)
+    expect(repository.save.name).toContain('save')
+    expect(typeof Object.hasOwn(repository, 'find')).toBe('boolean')
+  })
+
+  it('setters run with this = target, so they can write #private fields', () => {
+    class Box {
+      #value = 0
+      get value(): number {
+        return this.#value
+      }
+      set value(next: number) {
+        this.#value = next
+      }
+      read(): number {
+        return this.#value
+      }
+    }
+    const box = objelion(new Box(), { methods: { only: ['read'] } })
+
+    box.value = 5
+
+    expect(box.value).toBe(5)
+  })
 })

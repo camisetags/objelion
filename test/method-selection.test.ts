@@ -49,3 +49,29 @@ describe('resolveSelectedMethods', () => {
     )
   })
 })
+
+describe('collectMethodNames without running getters', () => {
+  it('never runs getters, even ones that throw', () => {
+    let getterRuns = 0
+    const target = {
+      find: () => 1,
+      get connection(): never {
+        getterRuns += 1
+        throw new Error('not connected yet')
+      },
+    }
+    expect(collectMethodNames(target)).toEqual(new Set(['find']))
+    expect(getterRuns).toBe(0)
+  })
+
+  it('an own accessor shadows a prototype method with the same name', () => {
+    class Base {
+      find(): number {
+        return 1
+      }
+    }
+    const target = new Base()
+    Object.defineProperty(target, 'find', { get: () => () => 2 })
+    expect(collectMethodNames(target)).toEqual(new Set())
+  })
+})
