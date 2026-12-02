@@ -57,6 +57,7 @@
     "@biomejs/biome": "^2.6.9",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
+    "keyv": "^6.1.0",
     "publint": "^0.3.25",
     "tsdown": "^0.23.8",
     "typescript": "^7.0.2",
