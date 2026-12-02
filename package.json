@@ -1,6 +1,6 @@
 {
   "name": "objelion",
-  "version": "0.4.5",
+  "version": "1.0.0",
   "description": "Cache every method of an object with one line — typed, safe by default, works with any Keyv store",
   "keywords": [
     "cache",
