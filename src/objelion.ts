@@ -1,153 +1,95 @@
-export interface PrimaryCacheClient {
-  get(key: string): string
-  set(key: string, value: any, strategy?: string, expireTime?: number): string
+import { type CacheController, createCacheController } from './cached-call.js'
+import { type ResolvedOptions, resolveOptions } from './options.js'
+import type { AnyFunction, Cached, MethodSelection, Options } from './types.js'
+
+export type ProxyContext = {
+  buildKey: ResolvedOptions['buildKey']
+  invalidateKey: CacheController['invalidate']
 }
 
-export interface CacheClient extends PrimaryCacheClient {
-  setex(key: string, timeout: number, value: any): void
+const UNTOUCHED_PROPERTIES = new Set<PropertyKey>(['constructor'])
+
+type WrapperEntry = {
+  original: AnyFunction
+  wrapper: AnyFunction
 }
 
-export interface CacheResult {
-  [prop: string]: any
+type ProxyState = {
+  target: object
+  selectedMethods: ReadonlySet<string>
+  cache: CacheController
+  wrappers: Map<PropertyKey, WrapperEntry>
 }
 
-export interface TargetObject {
-  [prop: string]: any
-}
+const proxyContexts = new WeakMap<object, ProxyContext>()
 
-export interface Config {
-  cacheClient?: CacheClient
-  cacheKeyRule: Function
-  skipMethodKeys?: Array<string>
-  enabled: boolean
-  expireTime: number
-}
+export function objelion<T extends object, const M extends MethodSelection<T>>(
+  target: T,
+  options: Options<T, M>,
+): Cached<T, M> {
+  const resolved = resolveOptions(target, options)
+  assertWrappable(target, resolved.selectedMethods)
 
-interface MethodExecutionDTO {
-  skipMethodKeys: string[]
-  cacheKeyRule: Function
-  cacheClient: CacheClient
-  origMethod: Function
-  expireTime: number
-  methodName: string
-  context: ProxyHandler<TargetObject>
-}
-
-const _skipMethodKeys = [
-  'insert',
-  'create',
-  'add',
-  'update',
-  'alter',
-  'delete',
-  'destroy',
-  'remove'
-]
-
-const funcExecution = (ecxecMethodDTO: MethodExecutionDTO) =>
-  async function(...args: any[]) {
-    const {
-      skipMethodKeys,
-      methodName,
-      cacheKeyRule,
-      cacheClient,
-      origMethod,
-      context,
-      expireTime
-    } = ecxecMethodDTO
-
-    const isSkipMetod = skipMethodKeys.some(term => methodName.toLowerCase().includes(term))
-
-    const cacheKey = cacheKeyRule(methodName, args)
-    const cacheResult = !isSkipMetod ? await cacheClient.get(cacheKey) : null
-
-    if (cacheResult) {
-      return JSON.parse(cacheResult)
-    }
-
-    const result = await Promise.resolve(origMethod.apply(context, args))
-
-    if (!isSkipMetod) {
-      cacheClient.setex(cacheKey, expireTime, JSON.stringify(result))
-    }
-
-    return result
+  const state: ProxyState = {
+    target,
+    selectedMethods: resolved.selectedMethods,
+    cache: createCacheController(resolved),
+    wrappers: new Map(),
   }
+  const proxy = new Proxy(target, {
+    get: (_, property) => readProperty(state, property),
+    // Setters run against the target, like getters, so they can write #private fields.
+    set: (_, property, value) => Reflect.set(target, property, value, target),
+  })
+  proxyContexts.set(proxy, { buildKey: resolved.buildKey, invalidateKey: state.cache.invalidate })
+  return proxy as Cached<T, M>
+}
 
-export default class Objelion {
-  private cacheClient: CacheClient
-  private cacheKeyRule: Function
-  private skipMethodKeys: Array<string>
-  private enabled: boolean
-  private expireTime: number
-  private cache: CacheResult = {}
+export function getProxyContext(proxy: object): ProxyContext | undefined {
+  return proxyContexts.get(proxy)
+}
 
-  private isInternalClient: boolean = false
-
-  constructor(config: Config) {
-    if (config.cacheClient) {
-      this.isInternalClient = true
-    }
-    this.cacheClient = config.cacheClient || this.memoizationClient
-    this.cacheKeyRule = config.cacheKeyRule
-    this.skipMethodKeys = config.skipMethodKeys || _skipMethodKeys
-    this.enabled = config.enabled
-    this.expireTime = config.expireTime
-  }
-
-  private memoizationClient: CacheClient = {
-    get: (key: string): string => {
-      return this.cache[key]
-    },
-
-    set: (key: string, value: any): string => {
-      this.cache[key] = value
-      return this.cache[key]
-    },
-
-    setex: (key: string, expireTime: number = 15, value: any): void => {
-      this.cache[key] = value
-
-      setTimeout(() => {
-        delete this.cache[key]
-      }, expireTime * 1000)
+function assertWrappable(target: object, selectedMethods: ReadonlySet<string>): void {
+  for (const method of selectedMethods) {
+    if (isLockedOwnProperty(target, method)) {
+      throw new TypeError(
+        `objelion: cannot cache ${method}: it is a non-writable, non-configurable property (frozen object?)`,
+      )
     }
   }
+}
 
-  public createCacheMiddleware() {
-    const cacheClient = this.isInternalClient
-      ? this.memoizationClient
-      : this.generateConnectionInterface(this.cacheClient)
+function readProperty(state: ProxyState, property: PropertyKey): unknown {
+  const value: unknown = Reflect.get(state.target, property, state.target)
+  if (typeof value !== 'function' || UNTOUCHED_PROPERTIES.has(property)) return value
+  // Proxy invariants require returning locked properties untouched.
+  if (isLockedOwnProperty(state.target, property)) return value
+  return wrapperFor(state, property, value as AnyFunction)
+}
 
-    const { enabled, skipMethodKeys, cacheKeyRule, expireTime } = this
+function wrapperFor(state: ProxyState, property: PropertyKey, original: AnyFunction): AnyFunction {
+  const existing = state.wrappers.get(property)
+  if (existing?.original === original) return existing.wrapper
 
-    return (targetDatasource: TargetObject) =>
-      new Proxy(targetDatasource, {
-        get(targetObj: TargetObject, methodName: string) {
-          const origMethod = targetObj[methodName]
+  const wrapper = createWrapper(state, property, original)
+  state.wrappers.set(property, { original, wrapper })
+  return wrapper
+}
 
-          return enabled
-            ? funcExecution({
-                context: this,
-                cacheClient,
-                cacheKeyRule,
-                expireTime,
-                methodName,
-                skipMethodKeys,
-                origMethod
-              })
-            : (...args: any[]) => Promise.resolve(origMethod.apply(this, args))
-        }
-      })
+function createWrapper(
+  state: ProxyState,
+  property: PropertyKey,
+  original: AnyFunction,
+): AnyFunction {
+  if (typeof property === 'string' && state.selectedMethods.has(property)) {
+    return (...args: unknown[]) =>
+      state.cache.call(property, args, () => Reflect.apply(original, state.target, args))
   }
+  // bind keeps the original name and length, which wrappers would hide.
+  return original.bind(state.target)
+}
 
-  private generateConnectionInterface(cacheClient: PrimaryCacheClient): CacheClient {
-    return {
-      get: cacheClient.get.bind(cacheClient),
-      set: cacheClient.set.bind(cacheClient),
-      setex: (key: string, expireTime: number = 15, value: any) => {
-        cacheClient.set(key, value, 'EX', expireTime)
-      }
-    }
-  }
+function isLockedOwnProperty(target: object, property: PropertyKey): boolean {
+  const descriptor = Reflect.getOwnPropertyDescriptor(target, property)
+  return descriptor !== undefined && !descriptor.configurable && descriptor.writable === false
 }
