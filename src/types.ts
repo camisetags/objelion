@@ -46,3 +46,17 @@ type StoreOptions =
   | { store: CacheStore; namespace: string }
 
 export type Options<T, M extends MethodSelection<T>> = CommonOptions<M> & StoreOptions
+
+export type SelectedMethods<T, M> = M extends { only: readonly (infer K)[] }
+  ? K
+  : M extends { except: readonly (infer K)[] }
+    ? Exclude<MethodKeys<T>, K>
+    : never
+
+export type Cached<T, M> = {
+  [K in keyof T]: K extends SelectedMethods<T, M>
+    ? T[K] extends (...args: infer A) => infer R
+      ? (...args: A) => Promise<Awaited<R>>
+      : T[K]
+    : T[K]
+}
