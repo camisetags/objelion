@@ -1,4 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest'
+import { invalidate } from '../src/invalidate.js'
 import { memoryStore } from '../src/memory-store.js'
 import { objelion } from '../src/objelion.js'
 
@@ -49,5 +50,16 @@ describe('Cached<T, M>', () => {
     objelion(repository, {})
     // @ts-expect-error a custom store needs a namespace
     objelion(repository, { methods: { only: ['list'] }, store: memoryStore() })
+  })
+})
+
+describe('invalidate', () => {
+  it('checks method names and argument types', () => {
+    const users = objelion(repository, { methods: { only: ['findById'] } })
+    invalidate(users, 'findById', [1])
+    // @ts-expect-error wrong argument type
+    invalidate(users, 'findById', ['1'])
+    // @ts-expect-error unknown method name
+    invalidate(users, 'findByEmail', [1])
   })
 })

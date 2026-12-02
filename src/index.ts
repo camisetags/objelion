@@ -1,3 +1,4 @@
+export { invalidate } from './invalidate.js'
 export type { MemoryStore, MemoryStoreOptions } from './memory-store.js'
 export { memoryStore } from './memory-store.js'
 export { objelion } from './objelion.js'
