@@ -50,11 +50,13 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "typecheck": "tsc --noEmit",
-    "check:package": "publint && attw --pack ."
+    "check:package": "publint && attw --pack .",
+    "release": "npm run build && changeset publish"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@biomejs/biome": "^2.6.9",
+    "@changesets/cli": "^3.1.0",
     "@keyv/redis": "^6.1.0",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
@@ -63,5 +65,9 @@
     "tsdown": "^0.23.8",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }
